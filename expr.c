@@ -447,7 +447,7 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
     return node;
 }
 
-// ---------------- задание 32 - дифференцирование ----------------
+// задание 32 - дифференцирование
 
 // символьная производная узла по переменной var_name без финального упрощения
 static ExprNode *diff_node(const ExprNode *node, const char *var_name) {
@@ -542,7 +542,7 @@ ExprNode *expr_diff_tree(const ExprNode *root, const char *var_name) {
     return expr_simplify_tree(diff_node(root, var_name));
 }
 
-// ---------------- задание 31 - парсер ----------------
+// задание 31 - парсер
 
 // состояние парсера - строка, текущая позиция, код ошибки
 typedef struct {
