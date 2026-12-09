@@ -2,6 +2,7 @@
 #define EXPR_H
 
 #include "trie.h"
+#include <stdio.h>
 
 #define CONST_PI 3.14159265358979323846
 #define CONST_E 2.71828182845904523536
