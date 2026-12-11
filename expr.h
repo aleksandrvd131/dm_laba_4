@@ -9,7 +9,6 @@
 #define EXPR_EPS 1e-12
 #define EXPR_VAR_MAX_LEN 64
 
-// типы узлов дерева выражения
 typedef enum {
     NODE_NUM,
     NODE_VAR,
@@ -26,7 +25,6 @@ typedef enum {
     NODE_LOG
 } ExprNodeType;
 
-// коды ошибок
 typedef enum {
     EXPR_OK = 0,
     EXPR_ERR_SYNTAX,
@@ -38,33 +36,23 @@ typedef enum {
     EXPR_ERR_OVERFLOW
 } ExprError;
 
-// узел бинарного дерева выражения
 typedef struct ExprNode {
     ExprNodeType type;
     double number;
-    char var_name[EXPR_VAR_MAX_LEN]; // shortcut имена до 63 символов, если че замена на malloc
+    char var_name[EXPR_VAR_MAX_LEN];
     struct ExprNode *left;
     struct ExprNode *right;
 } ExprNode;
 
-// разбор строки и упрощение дерева
-ExprError expr_build_tree(const char *input, ExprNode **out_root);
-// упрощение (редукция) дерева
+ExprError expr_build_tree(const char *input, ExprNode **root);
 ExprNode *expr_simplify_tree(ExprNode *node);
-// символьная производная по переменной var_name
-ExprNode *expr_diff_tree(const ExprNode *root, const char *var_name);
-// вычисление значения выражения по переменным из trie
-ExprError expr_eval_tree(const ExprNode *root, const TrieNode *vars, double *out_result);
+ExprNode *expr_diff_tree(const ExprNode *root, const char *var);
+ExprError expr_eval_tree(const ExprNode *root, const TrieNode *vars, double *res);
 
-// глубокое копирование дерева
 ExprNode *expr_copy_tree(const ExprNode *root);
-// освобождение памяти дерева
 void expr_free_tree(ExprNode *root);
-// проверка структурного равенства двух деревьев (с учетом перестановки для + и *)
-int expr_nodes_equal(const ExprNode *first, const ExprNode *second);
-// печать дерева в консоль
+int expr_nodes_equal(const ExprNode *a, const ExprNode *b);
 void expr_print_tree(const ExprNode *root);
-// текст ошибки по коду
-const char *expr_error_message(ExprError error);
+const char *expr_error_message(ExprError err);
 
 #endif

@@ -5,26 +5,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-// сравнение double с учетом погрешности
-static int doubles_equal(double first, double second) { return fabs(first - second) < EXPR_EPS; }
+static int doubles_equal(double a, double b) { return fabs(a - b) < EXPR_EPS; }
 
-// проверка числа на целочисленность (округление к ближайшему целому от погрешности double)
 static int is_integer(double value) { return doubles_equal(value, floor(value + 0.5)); }
 
-// проверка узла на конкретное число
 static int is_const_num(const ExprNode *node, double expected) {
     return node && node->type == NODE_NUM && doubles_equal(node->number, expected);
 }
 
-// отцепление потомка от родителя (чтобы не удалить его вместе с родителем)
 static ExprNode *detach_child(ExprNode **slot) {
     ExprNode *child = *slot;
     *slot = NULL;
     return child;
 }
 
-// текстовое описание кода ошибки
-const char *expr_error_message(ExprError error) {
+const char *expr_error_message(ExprError err) {
     const char *messages[] = {"OK",
                               "синтаксическая ошибка",
                               "нет памяти",
@@ -33,12 +28,11 @@ const char *expr_error_message(ExprError error) {
                               "деление на ноль",
                               "выход за область определения",
                               "переполнение"};
-    return (error >= 0 && error <= EXPR_ERR_OVERFLOW) ? messages[error] : "ошибка";
+    return (err >= 0 && err <= EXPR_ERR_OVERFLOW) ? messages[err] : "ошибка";
 }
 
-// создание произвольного узла дерева
 static ExprNode *create_node(ExprNodeType type, ExprNode *left, ExprNode *right) {
-    ExprNode *node = (ExprNode *)calloc(1, sizeof(ExprNode));
+    ExprNode *node = calloc(1, sizeof(ExprNode));
     if (node) {
         node->type = type;
         node->left = left;
@@ -47,7 +41,6 @@ static ExprNode *create_node(ExprNodeType type, ExprNode *left, ExprNode *right)
     return node;
 }
 
-// создание числового узла с нормализацией -0.0
 static ExprNode *create_num(double value) {
     ExprNode *node = create_node(NODE_NUM, NULL, NULL);
     if (node)
@@ -55,17 +48,15 @@ static ExprNode *create_num(double value) {
     return node;
 }
 
-// создание узла переменной
-static ExprNode *create_var(const char *var_name) {
+static ExprNode *create_var(const char *name) {
     ExprNode *node = create_node(NODE_VAR, NULL, NULL);
     if (node) {
-        strncpy(node->var_name, var_name, EXPR_VAR_MAX_LEN - 1);
+        strncpy(node->var_name, name, EXPR_VAR_MAX_LEN - 1);
         node->var_name[EXPR_VAR_MAX_LEN - 1] = '\0';
     }
     return node;
 }
 
-// рекурсивное удаление дерева (снизу вверх)
 void expr_free_tree(ExprNode *root) {
     if (!root)
         return;
@@ -74,7 +65,6 @@ void expr_free_tree(ExprNode *root) {
     free(root);
 }
 
-// глубокое копирование дерева
 ExprNode *expr_copy_tree(const ExprNode *root) {
     if (!root)
         return NULL;
@@ -85,51 +75,45 @@ ExprNode *expr_copy_tree(const ExprNode *root) {
     return create_node(root->type, expr_copy_tree(root->left), expr_copy_tree(root->right));
 }
 
-// структурное равенство деревьев (для + и * порядок потомков не важен)
-int expr_nodes_equal(const ExprNode *first, const ExprNode *second) {
-    if (!first || !second)
-        return first == second;
-    if (first->type != second->type)
+int expr_nodes_equal(const ExprNode *a, const ExprNode *b) {
+    if (!a || !b)
+        return a == b;
+    if (a->type != b->type)
         return 0;
-    if (first->type == NODE_NUM)
-        return doubles_equal(first->number, second->number);
-    if (first->type == NODE_VAR)
-        return strcmp(first->var_name, second->var_name) == 0;
-    if (first->type == NODE_ADD || first->type == NODE_MUL) {
-        return (expr_nodes_equal(first->left, second->left) && expr_nodes_equal(first->right, second->right)) ||
-               (expr_nodes_equal(first->left, second->right) && expr_nodes_equal(first->right, second->left));
+    if (a->type == NODE_NUM)
+        return doubles_equal(a->number, b->number);
+    if (a->type == NODE_VAR)
+        return strcmp(a->var_name, b->var_name) == 0;
+    if (a->type == NODE_ADD || a->type == NODE_MUL) {
+        return (expr_nodes_equal(a->left, b->left) && expr_nodes_equal(a->right, b->right)) ||
+               (expr_nodes_equal(a->left, b->right) && expr_nodes_equal(a->right, b->left));
     }
-    return expr_nodes_equal(first->left, second->left) && expr_nodes_equal(first->right, second->right);
+    return expr_nodes_equal(a->left, b->left) && expr_nodes_equal(a->right, b->right);
 }
 
-// проверка наличия переменной в поддереве
-static int tree_contains_var(const ExprNode *node, const char *var_name) {
+static int tree_contains_var(const ExprNode *node, const char *var) {
     if (!node)
         return 0;
     if (node->type == NODE_VAR)
-        return strcmp(node->var_name, var_name) == 0;
-    return tree_contains_var(node->left, var_name) || tree_contains_var(node->right, var_name);
+        return strcmp(node->var_name, var) == 0;
+    return tree_contains_var(node->left, var) || tree_contains_var(node->right, var);
 }
 
-// выделение числового коэффициента, для (coeff * base) возврат base
-static const ExprNode *split_coeff(const ExprNode *node, double *out_coeff) {
+static const ExprNode *split_coeff(const ExprNode *node, double *coeff) {
     if (node->type == NODE_MUL && node->left->type == NODE_NUM) {
-        *out_coeff = node->left->number;
+        *coeff = node->left->number;
         return node->right;
     }
-    *out_coeff = 1.0;
+    *coeff = 1.0;
     return node;
 }
 
-// объединение (coeff * base) с подходящим слагаемым в дереве sum, при base == NULL поиск NODE_NUM
 static ExprNode *merge_like_term(ExprNode *sum, const ExprNode *base, double coeff) {
-    // режим 1 - слияние с обычным числом (base == NULL)
     if (!base && sum->type == NODE_NUM) {
         double value = sum->number + coeff;
         sum->number = doubles_equal(value, 0.0) ? 0.0 : value;
         return sum;
     }
-    // режим 2 - совпадение базы слагаемого, сложение коэффициентов
     double sum_coeff;
     const ExprNode *sum_base = split_coeff(sum, &sum_coeff);
     if (base && expr_nodes_equal(sum_base, base)) {
@@ -139,7 +123,7 @@ static ExprNode *merge_like_term(ExprNode *sum, const ExprNode *base, double coe
     }
     if (sum->type == NODE_ADD || sum->type == NODE_SUB) {
         int sign = (sum->type == NODE_ADD) ? 1 : -1;
-        // при спуске в правую ветку разности знак coeff меняется (A - B + C = A - (B - C))
+        // в правой ветке разности знак меняется: A - B + C = A - (B - C)
         ExprNode *merged = merge_like_term(sum->right, base, sign * coeff);
         if (merged) {
             sum->right = merged;
@@ -154,9 +138,6 @@ static ExprNode *merge_like_term(ExprNode *sum, const ExprNode *base, double coe
     return NULL;
 }
 
-// едукция дерева
-
-// упрощение дерева снизу вверх
 ExprNode *expr_simplify_tree(ExprNode *node) {
     if (!node)
         return NULL;
@@ -179,13 +160,12 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             expr_free_tree(node);
             return res;
         }
-        // 0 - x -> (-1) * x
         if (is_const_num(left, 0.0)) {
             ExprNode *res = detach_child(&node->right);
             expr_free_tree(node);
             return (sign == 1) ? res : expr_simplify_tree(create_node(NODE_MUL, create_num(-1.0), res));
         }
-        // приведение правоассоциативной суммы/разности к левой цепочке для раскрытия скобок
+        // раскрытие скобок справа: a + (b + c) -> (a + b) + c
         if (right->type == NODE_ADD || right->type == NODE_SUB) {
             ExprNodeType outer_op = (sign == 1) ? right->type : (right->type == NODE_ADD ? NODE_SUB : NODE_ADD);
             ExprNode *res = create_node(outer_op, create_node(node->type, detach_child(&node->left), detach_child(&right->left)),
@@ -203,7 +183,6 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             return merged;
         }
 
-        // перенос отрицательного знака правого слагаемого в операцию (x + (-2) -> x - 2)
         if (right->type == NODE_NUM && right->number < 0.0) {
             node->type = (sign == 1) ? NODE_SUB : NODE_ADD;
             right->number = -right->number;
@@ -213,7 +192,6 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             node->right = expr_simplify_tree(right);
             return expr_simplify_tree(node);
         }
-        // в сложении число всегда ставится справа (5 + x -> x + 5)
         if (node->type == NODE_ADD && left->type == NODE_NUM) {
             node->left = right;
             node->right = left;
@@ -241,21 +219,18 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             expr_free_tree(node);
             return res;
         }
-        // вынос числа влево для единообразия (x * 3 -> 3 * x)
         if (right->type == NODE_NUM) {
             node->left = right;
             node->right = left;
             left = node->left;
             right = node->right;
         }
-        // схлопывание вложенных числовых множителей c1 * (c2 * x) -> (c1*c2) * x
         if (left->type == NODE_NUM && right->type == NODE_MUL && right->left->type == NODE_NUM) {
             right->left->number *= left->number;
             ExprNode *res = detach_child(&node->right);
             expr_free_tree(node);
             return expr_simplify_tree(res);
         }
-        // вынос числового коэффициента наружу из левого/правого произведения
         if (left->type == NODE_MUL && left->left->type == NODE_NUM) {
             ExprNode *res = create_node(NODE_MUL, create_num(left->left->number),
                                         create_node(NODE_MUL, detach_child(&left->right), detach_child(&node->right)));
@@ -268,7 +243,6 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             expr_free_tree(node);
             return expr_simplify_tree(res);
         }
-        // занос множителя в числитель дроби
         if (left->type == NODE_DIV) {
             ExprNode *res = create_node(NODE_DIV, create_node(NODE_MUL, detach_child(&left->left), detach_child(&node->right)),
                                         detach_child(&left->right));
@@ -282,7 +256,7 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             return expr_simplify_tree(res);
         }
 
-        // сложение показателей при одинаковом основании (x^a * x^b -> x^(a+b))
+        // x^a * x^b -> x^(a+b)
         const ExprNode *base_left = (left->type == NODE_POW && left->right->type == NODE_NUM) ? left->left : left;
         const ExprNode *base_right = (right->type == NODE_POW && right->right->type == NODE_NUM) ? right->left : right;
         if (expr_nodes_equal(base_left, base_right) && !(base_left->type == NODE_NUM && base_left->number < 0.0)) {
@@ -317,7 +291,6 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             return create_num(1.0);
         }
 
-        // сокращение одинаковых выражений с коэффициентами (c1*A)/(c2*A) -> c1/c2
         double left_coeff, right_coeff;
         const ExprNode *left_base = split_coeff(left, &left_coeff);
         const ExprNode *right_base = split_coeff(right, &right_coeff);
@@ -325,7 +298,6 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             expr_free_tree(node);
             return create_num(left_coeff / right_coeff);
         }
-        // переворот многоэтажных дробей
         if (left->type == NODE_DIV) {
             ExprNode *res = create_node(NODE_DIV, detach_child(&left->left),
                                         create_node(NODE_MUL, detach_child(&left->right), detach_child(&node->right)));
@@ -338,14 +310,13 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             expr_free_tree(node);
             return expr_simplify_tree(res);
         }
-        // замена деления на число умножением (x / 2 -> 0.5 * x) для приведения подобных
+        // x / 2 -> 0.5 * x для приведения подобных
         if (right->type == NODE_NUM) {
             ExprNode *res = create_node(NODE_MUL, create_num(1.0 / right->number), detach_child(&node->left));
             expr_free_tree(node);
             return expr_simplify_tree(res);
         }
 
-        // сокращение степеней с одинаковым основанием (x^a / x^b)
         const ExprNode *base_left = (left->type == NODE_POW && left->right->type == NODE_NUM) ? left->left : left;
         const ExprNode *base_right = (right->type == NODE_POW && right->right->type == NODE_NUM) ? right->left : right;
         if (expr_nodes_equal(base_left, base_right)) {
@@ -396,7 +367,6 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
         return node;
     }
 
-    // табличные значения элементарных функций в точках 0, 1, e и pi
     if (node->type == NODE_SIN && left->type == NODE_NUM &&
         (doubles_equal(left->number, 0.0) || doubles_equal(fabs(left->number), CONST_PI))) {
         expr_free_tree(node);
@@ -437,7 +407,6 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             expr_free_tree(node);
             return create_num(1.0);
         }
-        // замена log(x, e) на ln(x)
         if (is_const_num(right, CONST_E)) {
             ExprNode *res = create_node(NODE_LN, detach_child(&node->left), NULL);
             expr_free_tree(node);
@@ -447,12 +416,8 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
     return node;
 }
 
-// задание 32 - дифференцирование
-
-// символьная производная узла по переменной var_name без финального упрощения
-static ExprNode *diff_node(const ExprNode *node, const char *var_name) {
-    // быстрый выход, при отсутствии переменной в поддереве производная равна 0
-    if (!node || !tree_contains_var(node, var_name))
+static ExprNode *diff_node(const ExprNode *node, const char *var) {
+    if (!node || !tree_contains_var(node, var))
         return create_num(0.0);
 
     const ExprNode *left = node->left;
@@ -462,72 +427,68 @@ static ExprNode *diff_node(const ExprNode *node, const char *var_name) {
     case NODE_NUM:
         return create_num(0.0);
     case NODE_VAR:
-        return create_num(strcmp(node->var_name, var_name) == 0 ? 1.0 : 0.0);
+        return create_num(strcmp(node->var_name, var) == 0 ? 1.0 : 0.0);
     case NODE_ADD:
-        return create_node(NODE_ADD, diff_node(left, var_name), diff_node(right, var_name));
+        return create_node(NODE_ADD, diff_node(left, var), diff_node(right, var));
     case NODE_SUB:
-        return create_node(NODE_SUB, diff_node(left, var_name), diff_node(right, var_name));
+        return create_node(NODE_SUB, diff_node(left, var), diff_node(right, var));
     case NODE_MUL:
-        return create_node(NODE_ADD, create_node(NODE_MUL, diff_node(left, var_name), expr_copy_tree(right)),
-                           create_node(NODE_MUL, expr_copy_tree(left), diff_node(right, var_name)));
+        return create_node(NODE_ADD, create_node(NODE_MUL, diff_node(left, var), expr_copy_tree(right)),
+                           create_node(NODE_MUL, expr_copy_tree(left), diff_node(right, var)));
     case NODE_DIV:
-        // (u / B^c)' = (u'*B - c*u*B') / B^(c+1), не раздувает степень знаменателя
+        // (u / B^c)' = (u'*B - c*u*B') / B^(c+1), чтобы не раздувать степень знаменателя
         if (right->type == NODE_POW && right->right->type == NODE_NUM) {
             double power = right->right->number;
             ExprNode *num = create_node(
-                NODE_SUB, create_node(NODE_MUL, diff_node(left, var_name), expr_copy_tree(right->left)),
-                create_node(NODE_MUL, create_num(power), create_node(NODE_MUL, expr_copy_tree(left), diff_node(right->left, var_name))));
+                NODE_SUB, create_node(NODE_MUL, diff_node(left, var), expr_copy_tree(right->left)),
+                create_node(NODE_MUL, create_num(power), create_node(NODE_MUL, expr_copy_tree(left), diff_node(right->left, var))));
             return create_node(NODE_DIV, num, create_node(NODE_POW, expr_copy_tree(right->left), create_num(power + 1.0)));
         }
         return create_node(NODE_DIV,
-                           create_node(NODE_SUB, create_node(NODE_MUL, diff_node(left, var_name), expr_copy_tree(right)),
-                                       create_node(NODE_MUL, expr_copy_tree(left), diff_node(right, var_name))),
+                           create_node(NODE_SUB, create_node(NODE_MUL, diff_node(left, var), expr_copy_tree(right)),
+                                       create_node(NODE_MUL, expr_copy_tree(left), diff_node(right, var))),
                            create_node(NODE_POW, expr_copy_tree(right), create_num(2.0)));
     case NODE_POW: {
-        int left_depends = tree_contains_var(left, var_name);
-        int right_depends = tree_contains_var(right, var_name);
-        // степенная функция u^c
-        if (left_depends && !right_depends) {
+        int left_dep = tree_contains_var(left, var);
+        int right_dep = tree_contains_var(right, var);
+        if (left_dep && !right_dep) {
             return create_node(
                 NODE_MUL,
                 create_node(NODE_MUL, expr_copy_tree(right),
                             create_node(NODE_POW, expr_copy_tree(left), create_node(NODE_SUB, expr_copy_tree(right), create_num(1.0)))),
-                diff_node(left, var_name));
+                diff_node(left, var));
         }
-        // показательная функция c^v
-        if (!left_depends && right_depends) {
+        if (!left_dep && right_dep) {
             return create_node(NODE_MUL, create_node(NODE_MUL, expr_copy_tree(node), create_node(NODE_LN, expr_copy_tree(left), NULL)),
-                               diff_node(right, var_name));
+                               diff_node(right, var));
         }
-        // общий случай (u^v)' = u^v * (v'*ln(u) + v*u'/u)
         return create_node(NODE_MUL, expr_copy_tree(node),
                            create_node(NODE_ADD,
-                                       create_node(NODE_MUL, diff_node(right, var_name), create_node(NODE_LN, expr_copy_tree(left), NULL)),
-                                       create_node(NODE_DIV, create_node(NODE_MUL, expr_copy_tree(right), diff_node(left, var_name)),
+                                       create_node(NODE_MUL, diff_node(right, var), create_node(NODE_LN, expr_copy_tree(left), NULL)),
+                                       create_node(NODE_DIV, create_node(NODE_MUL, expr_copy_tree(right), diff_node(left, var)),
                                                    expr_copy_tree(left))));
     }
     case NODE_SIN:
-        return create_node(NODE_MUL, create_node(NODE_COS, expr_copy_tree(left), NULL), diff_node(left, var_name));
+        return create_node(NODE_MUL, create_node(NODE_COS, expr_copy_tree(left), NULL), diff_node(left, var));
     case NODE_COS:
         return create_node(NODE_MUL, create_num(-1.0),
-                           create_node(NODE_MUL, create_node(NODE_SIN, expr_copy_tree(left), NULL), diff_node(left, var_name)));
+                           create_node(NODE_MUL, create_node(NODE_SIN, expr_copy_tree(left), NULL), diff_node(left, var)));
     case NODE_TG:
-        return create_node(NODE_DIV, diff_node(left, var_name),
+        return create_node(NODE_DIV, diff_node(left, var),
                            create_node(NODE_POW, create_node(NODE_COS, expr_copy_tree(left), NULL), create_num(2.0)));
     case NODE_CTG:
-        return create_node(NODE_DIV, create_node(NODE_MUL, create_num(-1.0), diff_node(left, var_name)),
+        return create_node(NODE_DIV, create_node(NODE_MUL, create_num(-1.0), diff_node(left, var)),
                            create_node(NODE_POW, create_node(NODE_SIN, expr_copy_tree(left), NULL), create_num(2.0)));
     case NODE_LN:
-        return create_node(NODE_DIV, diff_node(left, var_name), expr_copy_tree(left));
+        return create_node(NODE_DIV, diff_node(left, var), expr_copy_tree(left));
     case NODE_LOG: {
-        if (!tree_contains_var(right, var_name)) {
-            return create_node(NODE_DIV, diff_node(left, var_name),
+        if (!tree_contains_var(right, var)) {
+            return create_node(NODE_DIV, diff_node(left, var),
                                create_node(NODE_MUL, expr_copy_tree(left), create_node(NODE_LN, expr_copy_tree(right), NULL)));
         }
-        // при переменной в основании переход к ln(u)/ln(v)
         ExprNode *ratio =
             create_node(NODE_DIV, create_node(NODE_LN, expr_copy_tree(left), NULL), create_node(NODE_LN, expr_copy_tree(right), NULL));
-        ExprNode *res = diff_node(ratio, var_name);
+        ExprNode *res = diff_node(ratio, var);
         expr_free_tree(ratio);
         return res;
     }
@@ -535,29 +496,23 @@ static ExprNode *diff_node(const ExprNode *node, const char *var_name) {
     return create_num(0.0);
 }
 
-// дифференцирование с последующей редукцией
-ExprNode *expr_diff_tree(const ExprNode *root, const char *var_name) {
-    if (!root || !var_name || !var_name[0])
+ExprNode *expr_diff_tree(const ExprNode *root, const char *var) {
+    if (!root || !var || !var[0])
         return NULL;
-    return expr_simplify_tree(diff_node(root, var_name));
+    return expr_simplify_tree(diff_node(root, var));
 }
 
-// задание 31 - парсер
-
-// состояние парсера - строка, текущая позиция, код ошибки
 typedef struct {
     const char *input;
     int pos;
     ExprError error;
 } ExprParser;
 
-// пропуск пробельных символов
 static void skip_spaces(ExprParser *parser) {
     while (isspace((unsigned char)parser->input[parser->pos]))
         parser->pos++;
 }
 
-// проверка имени на зарезервированную функцию
 static int is_func_name(const char *word) {
     return !strcmp(word, "sin") || !strcmp(word, "cos") || !strcmp(word, "tg") || !strcmp(word, "ctg") || !strcmp(word, "ln") ||
            !strcmp(word, "log");
@@ -566,18 +521,16 @@ static int is_func_name(const char *word) {
 static ExprNode *parse_add(ExprParser *parser);
 static ExprNode *parse_unary(ExprParser *parser);
 
-// чтение идентификатора из строчных латинских букв
-static int read_ident(ExprParser *parser, char *out_word) {
+static int read_ident(ExprParser *parser, char *buf) {
     int len = 0;
     skip_spaces(parser);
     while (parser->input[parser->pos] >= 'a' && parser->input[parser->pos] <= 'z' && len < EXPR_VAR_MAX_LEN - 1) {
-        out_word[len++] = parser->input[parser->pos++];
+        buf[len++] = parser->input[parser->pos++];
     }
-    out_word[len] = '\0';
+    buf[len] = '\0';
     return len > 0 && !isalnum((unsigned char)parser->input[parser->pos]) && parser->input[parser->pos] != '_';
 }
 
-// разбор базовых элементов - скобки, числа, константы c_e/c_pi, переменные и функции
 static ExprNode *parse_primary(ExprParser *parser) {
     skip_spaces(parser);
     char cur = parser->input[parser->pos];
@@ -660,7 +613,6 @@ static ExprNode *parse_primary(ExprParser *parser) {
     return NULL;
 }
 
-// разбор степени (^), правоассоциативность через parse_unary
 static ExprNode *parse_pow(ExprParser *parser) {
     ExprNode *base = parse_primary(parser);
     skip_spaces(parser);
@@ -677,7 +629,6 @@ static ExprNode *parse_pow(ExprParser *parser) {
     return base;
 }
 
-// разбор унарных операций (-, ~, #)
 static ExprNode *parse_unary(ExprParser *parser) {
     skip_spaces(parser);
     char op = parser->input[parser->pos];
@@ -688,13 +639,12 @@ static ExprNode *parse_unary(ExprParser *parser) {
             expr_free_tree(arg);
             return NULL;
         }
-        // ~a как (-1)*a, #a как 1/a
+        // ~a -> (-1)*a, #a -> 1/a
         return (op == '#') ? create_node(NODE_DIV, create_num(1.0), arg) : create_node(NODE_MUL, create_num(-1.0), arg);
     }
     return parse_pow(parser);
 }
 
-// разбор оператора дифференцирования (`)
 static ExprNode *parse_diff(ExprParser *parser) {
     ExprNode *left = parse_unary(parser);
     while (!parser->error) {
@@ -715,7 +665,6 @@ static ExprNode *parse_diff(ExprParser *parser) {
     return left;
 }
 
-// разбор умножения и деления (*, /)
 static ExprNode *parse_mul(ExprParser *parser) {
     ExprNode *left = parse_diff(parser);
     while (!parser->error) {
@@ -735,7 +684,6 @@ static ExprNode *parse_mul(ExprParser *parser) {
     return left;
 }
 
-// разбор сложения и вычитания (+, -)
 static ExprNode *parse_add(ExprParser *parser) {
     ExprNode *left = parse_mul(parser);
     while (!parser->error) {
@@ -755,11 +703,10 @@ static ExprNode *parse_add(ExprParser *parser) {
     return left;
 }
 
-// полный разбор строки в упрощенное дерево
-ExprError expr_build_tree(const char *input, ExprNode **out_root) {
-    if (!input || !out_root)
+ExprError expr_build_tree(const char *input, ExprNode **root_out) {
+    if (!input || !root_out)
         return EXPR_ERR_NULL_ARG;
-    *out_root = NULL;
+    *root_out = NULL;
 
     ExprParser parser = {input, 0, EXPR_OK};
     ExprNode *root = parse_add(&parser);
@@ -768,95 +715,88 @@ ExprError expr_build_tree(const char *input, ExprNode **out_root) {
         expr_free_tree(root);
         return parser.error ? parser.error : EXPR_ERR_SYNTAX;
     }
-    *out_root = expr_simplify_tree(root);
-    return *out_root ? EXPR_OK : EXPR_ERR_MEMORY;
+    *root_out = expr_simplify_tree(root);
+    return *root_out ? EXPR_OK : EXPR_ERR_MEMORY;
 }
 
-// ---------------- задание 33 - вычисление и печать ----------------
-
-// рекурсивное вычисление значения дерева с проверкой области определения
-ExprError expr_eval_tree(const ExprNode *root, const TrieNode *vars, double *out_result) {
-    if (!root || !out_result)
+ExprError expr_eval_tree(const ExprNode *root, const TrieNode *vars, double *res) {
+    if (!root || !res)
         return EXPR_ERR_NULL_ARG;
     if (root->type == NODE_NUM) {
-        *out_result = root->number;
+        *res = root->number;
         return EXPR_OK;
     }
     if (root->type == NODE_VAR) {
-        return trie_find(vars, root->var_name, out_result) ? EXPR_OK : EXPR_ERR_VAR_NOT_FOUND;
+        return trie_find(vars, root->var_name, res) ? EXPR_OK : EXPR_ERR_VAR_NOT_FOUND;
     }
 
-    double left_val = 0.0, right_val = 0.0, result = 0.0;
-    ExprError error = expr_eval_tree(root->left, vars, &left_val);
-    if (error)
-        return error;
-    if (root->right && (error = expr_eval_tree(root->right, vars, &right_val)))
-        return error;
+    double left_val = 0.0, right_val = 0.0, val = 0.0;
+    ExprError err = expr_eval_tree(root->left, vars, &left_val);
+    if (err)
+        return err;
+    if (root->right && (err = expr_eval_tree(root->right, vars, &right_val)))
+        return err;
 
     switch (root->type) {
     case NODE_ADD:
-        result = left_val + right_val;
+        val = left_val + right_val;
         break;
     case NODE_SUB:
-        result = left_val - right_val;
+        val = left_val - right_val;
         break;
     case NODE_MUL:
-        result = left_val * right_val;
+        val = left_val * right_val;
         break;
     case NODE_DIV:
         if (fabs(right_val) < 1e-15)
             return EXPR_ERR_DIV_BY_ZERO;
-        result = left_val / right_val;
+        val = left_val / right_val;
         break;
     case NODE_POW:
-        // 0 в отрицательной степени -> деление на ноль
         if (fabs(left_val) < 1e-15 && right_val < 0.0)
             return EXPR_ERR_DIV_BY_ZERO;
-        // 0^0 и отрицательное число в нецелой степени -> выход за ОДЗ
         if ((fabs(left_val) < 1e-15 && fabs(right_val) < 1e-15) || (left_val < 0.0 && !is_integer(right_val))) {
             return EXPR_ERR_DOMAIN;
         }
-        result = pow(left_val, right_val);
+        val = pow(left_val, right_val);
         break;
     case NODE_SIN:
-        result = sin(left_val);
+        val = sin(left_val);
         break;
     case NODE_COS:
-        result = cos(left_val);
+        val = cos(left_val);
         break;
     case NODE_TG:
         if (fabs(cos(left_val)) < EXPR_EPS)
             return EXPR_ERR_DOMAIN;
-        result = tan(left_val);
+        val = tan(left_val);
         break;
     case NODE_CTG:
         if (fabs(sin(left_val)) < EXPR_EPS)
             return EXPR_ERR_DOMAIN;
-        result = cos(left_val) / sin(left_val);
+        val = cos(left_val) / sin(left_val);
         break;
     case NODE_LN:
         if (left_val <= 0.0)
             return EXPR_ERR_DOMAIN;
-        result = log(left_val);
+        val = log(left_val);
         break;
     case NODE_LOG:
         if (left_val <= 0.0 || right_val <= 0.0 || doubles_equal(right_val, 1.0)) {
             return EXPR_ERR_DOMAIN;
         }
-        result = log(left_val) / log(right_val);
+        val = log(left_val) / log(right_val);
         break;
     default:
         break;
     }
 
-    if (isnan(result) || isinf(result))
+    if (isnan(val) || isinf(val))
         return EXPR_ERR_OVERFLOW;
-    // зачистка -0.0 и машинной погрешности около нуля
-    *out_result = doubles_equal(result, 0.0) ? 0.0 : result;
+    *res = doubles_equal(val, 0.0) ? 0.0 : val;
     return EXPR_OK;
 }
 
-// печать дерева в инфиксной форме
 void expr_print_tree(const ExprNode *root) {
     if (!root)
         return;
