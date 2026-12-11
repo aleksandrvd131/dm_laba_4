@@ -1,132 +1,276 @@
-#include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "expr.h"
 #include "trie.h"
 #include "zeta.h"
 
-int main(void) {
-    // задание 31
-    printf("ЗАДАНИЕ 31\n");
-    const char *reduce_tests[] = {"x + 0 - 0 + y * 0 + z * 1 + w / 1 + 0 / (x + 1)",
-                                  "x^0 + y^1 + 2^3 + 4 * 5 - 10 / 2",
-                                  "3 * x^2 + 5 * x^2 - 2 * x^2 + y - y",
-                                  "x^2 + y + x^2 - (2 * x^2 + y) + (x + 1 - x)",
-                                  "(sin(x) + 1) / (1 + sin(x))",
-                                  "sin(0) + cos(0) + cos(c_pi) + sin(c_pi) + tg(0) + ln(1) + ln(c_e) + log(c_pi, c_pi)",
-                                  "(x^3 + sin(x)) ` x",
-                                  "((c_e^x * x) ` x) ` x",
-                                  "#x ` x"};
-    for (int i = 0; i < 9; i++) {
-        ExprNode *tree = NULL;
-        assert(expr_build_tree(reduce_tests[i], &tree) == EXPR_OK);
-        if (i == 3)
-            assert(tree->type == NODE_NUM && fabs(tree->number - 1.0) < EXPR_EPS);
-        printf("  %s  ==>  ", reduce_tests[i]);
-        expr_print_tree(tree);
-        printf("\n");
-        expr_free_tree(tree);
+#define LINE_BUF_SIZE 512
+
+static void trim_newline(char *s) {
+    s[strcspn(s, "\r\n")] = '\0';
+}
+
+// вычисление выражения и вывод ошибки
+static void eval_and_print(const char *expr, const TrieNode *vars) {
+    ExprNode *tree = NULL;
+    double value = 0.0;
+    ExprError err = expr_build_tree(expr, &tree);
+    if (!err)
+        err = expr_eval_tree(tree, vars, &value);
+
+    switch (err) {
+    case EXPR_OK:
+        printf("%.6g\n", value);
+        break;
+    case EXPR_ERR_VAR_NOT_FOUND:
+        printf("[нет переменной в trie]\n");
+        break;
+    case EXPR_ERR_DIV_BY_ZERO:
+        printf("[деление на ноль]\n");
+        break;
+    case EXPR_ERR_DOMAIN:
+        printf("[недопустимый аргумент]\n");
+        break;
+    default:
+        printf("[%s]\n", expr_error_message(err));
+        break;
+    }
+    expr_free_tree(tree);
+}
+
+// пакетный запуск всех тестов из файла
+static void run_from_file(const char *filename) {
+    FILE *file = fopen(filename, "r");
+    if (!file) {
+        printf("не удалось открыть файл: %s\n", filename);
+        return;
     }
 
-    // валидация заданий 21-30 по первым 7 членам ряда
-    printf("\nВалидация заданий 21-30\n");
-    struct {
-        int num, is_egf;
-        const char *expr;
-        double expected[7];
-    } gf_tasks[10] = {{21, 0, "x / (1 - x - x^2)", {0, 1, 1, 2, 3, 5, 8}},
-                      {22, 0, "(1 - (1 - 4*x)^0.5) / (2*x)", {1, 1, 2, 5, 14, 42, 132}},
-                      {23, 1, "x / (c_e^x - 1)", {1, -0.5, 1.0 / 6, 0, -1.0 / 30, 0, 1.0 / 42}},
-                      {24, 0, "~ln(1 - x) / (1 - x)", {0, 1, 1.5, 11.0 / 6, 25.0 / 12, 137.0 / 60, 49.0 / 20}},
-                      {25, 1, "c_e^(c_e^x - 1)", {1, 1, 2, 5, 15, 52, 203}},
-                      {26, 1, "(1 + sin(x)) / cos(x)", {1, 1, 1, 2, 5, 16, 61}},
-                      {27, 1, "x / ln(1 + x)", {1, 0.5, -1.0 / 6, 0.25, -19.0 / 30, 9.0 / 4, -863.0 / 84}},
-                      {28, 0, "1 / (1 - 4*x)^0.5", {1, 2, 6, 20, 70, 252, 924}},
-                      {29, 1, "c_e^(cos(sin(x)) - 1)", {1, 0, -1, 0, 8, 0, -127}},
-                      {30, 1, "c_e^(~x) / (1 - x)", {1, 0, 1, 2, 9, 44, 265}}};
-    for (int i = 0; i < 10; i++) {
-        double terms[7];
-        assert(gf_compute_terms(gf_tasks[i].expr, gf_tasks[i].is_egf, 7, terms) == EXPR_OK);
-        printf("  #%d: ", gf_tasks[i].num);
-        for (int j = 0; j < 7; j++) {
-            assert(fabs(terms[j] - gf_tasks[i].expected[j]) < 1e-6);
-            printf("%.5g%s", terms[j], j < 6 ? ", " : "  [OK]\n");
-        }
-    }
-
-    // задание 32
-    printf("\nЗАДАНИЕ 32\n");
-    const char *diff_tests[] = {"x^3 * y^2 + sin(x*y)", "tg(x) + ctg(x)", "log(x^2 + 1, 2)", "x^y"};
-    for (int i = 0; i < 4; i++) {
-        ExprNode *tree = NULL;
-        assert(expr_build_tree(diff_tests[i], &tree) == EXPR_OK);
-        ExprNode *deriv_x = expr_diff_tree(tree, "x");
-        ExprNode *deriv_y = expr_diff_tree(tree, "y");
-        printf("  f = %s\n    df/dx = ", diff_tests[i]);
-        expr_print_tree(deriv_x);
-        printf("\n    df/dy = ");
-        expr_print_tree(deriv_y);
-        printf("\n");
-        expr_free_tree(tree);
-        expr_free_tree(deriv_x);
-        expr_free_tree(deriv_y);
-    }
-
-    // задание 33
-    printf("\nЗАДАНИЕ 33\n");
     TrieNode *vars = trie_create();
-    trie_insert(vars, "x", 2.0);
-    trie_insert(vars, "y", 3.0);
-    trie_insert(vars, "alpha", CONST_PI / 4.0);
+    char line[LINE_BUF_SIZE];
 
-    const char *eval_tests[] = {
-        "x^y + 2*sin(alpha)^2 + #x", "log(x^3, 2) + ln(c_e^y)", "x + z", "1 / (x - 2)", "ln(~x)", "ctg(0)", "2 + * 3"};
-    for (int i = 0; i < 7; i++) {
-        ExprNode *tree = NULL;
-        double value = 0.0;
-        printf("  %-28s -> ", eval_tests[i]);
-        ExprError error = expr_build_tree(eval_tests[i], &tree);
-        if (!error)
-            error = expr_eval_tree(tree, vars, &value);
-        switch (error) {
-        case EXPR_OK:
-            printf("%.6g\n", value);
-            break;
-        case EXPR_ERR_VAR_NOT_FOUND:
-            printf("[нет переменной в trie]\n");
-            break;
-        case EXPR_ERR_DIV_BY_ZERO:
-            printf("[деление на ноль]\n");
-            break;
-        case EXPR_ERR_DOMAIN:
-            printf("[недопустимый аргумент]\n");
-            break;
-        default:
-            printf("[%s]\n", expr_error_message(error));
-            break;
+    while (fgets(line, sizeof(line), file)) {
+        trim_newline(line);
+        if (line[0] == '\0' || (line[0] == '/' && line[1] == '/'))
+            continue;
+
+        // %n дает сдвиг до начала формулы после аргументов
+        if (strncmp(line, "REDUCE ", 7) == 0) {
+            ExprNode *tree = NULL;
+            ExprError err = expr_build_tree(line + 7, &tree);
+            printf("[31] %s  ==>  ", line + 7);
+            if (err)
+                printf("[%s]\n", expr_error_message(err));
+            else {
+                expr_print_tree(tree);
+                printf("\n");
+            }
+            expr_free_tree(tree);
+        } else if (strncmp(line, "GF ", 3) == 0) {
+            int num = 0, is_egf = 0, offset = 0;
+            if (sscanf(line + 3, "%d %d %n", &num, &is_egf, &offset) == 2 && offset > 0) {
+                double terms[7];
+                ExprError err = gf_compute_terms(line + 3 + offset, is_egf, 7, terms);
+                printf("[#%d] ", num);
+                if (err) {
+                    printf("[%s]\n", expr_error_message(err));
+                } else {
+                    for (int j = 0; j < 7; j++)
+                        printf("%.5g%s", terms[j], j < 6 ? ", " : "\n");
+                }
+            }
+        } else if (strncmp(line, "DIFF ", 5) == 0) {
+            char var[EXPR_VAR_MAX_LEN];
+            int offset = 0;
+            if (sscanf(line + 5, "%63s %n", var, &offset) == 1 && offset > 0) {
+                ExprNode *tree = NULL;
+                ExprError err = expr_build_tree(line + 5 + offset, &tree);
+                printf("[32] d(%s)/d%s = ", line + 5 + offset, var);
+                if (err) {
+                    printf("[%s]\n", expr_error_message(err));
+                } else {
+                    ExprNode *deriv = expr_diff_tree(tree, var);
+                    expr_print_tree(deriv);
+                    printf("\n");
+                    expr_free_tree(deriv);
+                }
+                expr_free_tree(tree);
+            }
+        } else if (strncmp(line, "VAR ", 4) == 0) {
+            char name[EXPR_VAR_MAX_LEN];
+            double val = 0.0;
+            if (sscanf(line + 4, "%63s %lf", name, &val) == 2) {
+                if (trie_insert(vars, name, val) != 0)
+                    printf("[33] некорректное имя переменной: %s\n", name);
+            }
+        } else if (strncmp(line, "EVAL ", 5) == 0) {
+            printf("[33] %-28s -> ", line + 5);
+            eval_and_print(line + 5, vars);
+        } else if (strncmp(line, "ZETA2K ", 7) == 0) {
+            int k = 0;
+            if (sscanf(line + 7, "%d", &k) == 1) {
+                double z = 0.0, b = 0.0;
+                ExprError err = zeta_compute_even(k, &z, &b);
+                if (err)
+                    printf("[34] k = %d -> [%s]\n", k, expr_error_message(err));
+                else
+                    printf("[34] k = %d: B_%-2d = %10.6f,  zeta(%2d) = %.10f\n", k, 2 * k, b, 2 * k, z);
+            }
+        } else if (strncmp(line, "ZETA3 ", 6) == 0) {
+            double eps = 0.0, z = 0.0;
+            int cnt = 0;
+            if (sscanf(line + 6, "%lf", &eps) == 1) {
+                ExprError err = zeta_compute_three(eps, &z, &cnt);
+                if (err)
+                    printf("[35] eps = %g -> [%s]\n", eps, expr_error_message(err));
+                else
+                    printf("[35] eps = %-6g -> zeta(3) = %.10f (слагаемых: %d)\n", eps, z, cnt);
+            }
+        } else {
+            printf("неизвестная строка в файле: %s\n", line);
         }
-        expr_free_tree(tree);
     }
+
     trie_free(vars);
+    fclose(file);
+}
 
-    // задание 34
-    printf("\nЗАДАНИЕ 34\n");
-    for (int k = 1; k <= 6; k++) {
-        double zeta_val = 0.0, bernoulli_val = 0.0;
-        assert(zeta_compute_even(k, &zeta_val, &bernoulli_val) == EXPR_OK);
-        printf("  k = %d: B_%-2d = %10.6f,  zeta(%2d) = %.10f\n", k, 2 * k, bernoulli_val, 2 * k, zeta_val);
-    }
+int main(void) {
+    printf("лабораторная работа 4 по дискретной математике (задания 31-35)\n");
+    printf("программа строит и упрощает деревья арифметических выражений,\n");
+    printf("ищет частные производные, считает выражения с переменными (trie),\n");
+    printf("а еще вычисляет zeta(2k) и zeta(3) через производящие функции\n");
 
-    // задание 35 - zeta(3) для разных точностей epsilon
-    printf("\nЗАДАНИЕ 35\n");
-    double epsilons[] = {1e-2, 1e-3, 1e-4, 1e-5};
-    for (int i = 0; i < 4; i++) {
-        double zeta3_val = 0.0;
-        int terms_count = 0;
-        assert(zeta_compute_three(epsilons[i], &zeta3_val, &terms_count) == EXPR_OK);
-        assert(fabs(zeta3_val - 1.2020569031595942) < epsilons[i]);
-        printf("  eps = %-6g -> zeta(3) = %.10f (слагаемых: %d)\n", epsilons[i], zeta3_val, terms_count);
+    char buf[LINE_BUF_SIZE];
+
+    // основной цикл меню
+    while (1) {
+        printf("\nвыбери режим:\n");
+        printf("  1 - прогнать все из файла (множественный ввод)\n");
+        printf("  2 - построить и упростить выражение (31)\n");
+        printf("  3 - найти частную производную (32)\n");
+        printf("  4 - вычислить выражение с переменными (33)\n");
+        printf("  5 - посчитать zeta(2k) (34)\n");
+        printf("  6 - посчитать zeta(3) (35)\n");
+        printf("  0 - выход\n");
+        printf("> ");
+
+        if (!fgets(buf, sizeof(buf), stdin))
+            break;
+
+        int choice = -1;
+        if (sscanf(buf, "%d", &choice) != 1) {
+            printf("нужно ввести число от 0 до 6\n");
+            continue;
+        }
+        if (choice == 0)
+            break;
+
+        if (choice == 1) {
+            printf("путь к файлу (enter для input.txt): ");
+            if (!fgets(buf, sizeof(buf), stdin))
+                break;
+            trim_newline(buf);
+            run_from_file(buf[0] ? buf : "input.txt");
+        } else if (choice == 2) {
+            printf("выражение: ");
+            if (!fgets(buf, sizeof(buf), stdin))
+                break;
+            trim_newline(buf);
+            ExprNode *tree = NULL;
+            ExprError err = expr_build_tree(buf, &tree);
+            if (err)
+                printf("ошибка: %s\n", expr_error_message(err));
+            else {
+                printf("результат: ");
+                expr_print_tree(tree);
+                printf("\n");
+            }
+            expr_free_tree(tree);
+        } else if (choice == 3) {
+            char var[EXPR_VAR_MAX_LEN];
+            printf("выражение: ");
+            if (!fgets(buf, sizeof(buf), stdin))
+                break;
+            trim_newline(buf);
+            printf("переменная: ");
+            if (!fgets(var, sizeof(var), stdin))
+                break;
+            trim_newline(var);
+
+            ExprNode *tree = NULL;
+            ExprError err = expr_build_tree(buf, &tree);
+            if (err) {
+                printf("ошибка: %s\n", expr_error_message(err));
+            } else {
+                ExprNode *deriv = expr_diff_tree(tree, var);
+                if (!deriv) {
+                    printf("ошибка: не указана переменная\n");
+                } else {
+                    printf("df/d%s = ", var);
+                    expr_print_tree(deriv);
+                    printf("\n");
+                    expr_free_tree(deriv);
+                }
+            }
+            expr_free_tree(tree);
+        } else if (choice == 4) {
+            char expr[LINE_BUF_SIZE];
+            printf("выражение: ");
+            if (!fgets(expr, sizeof(expr), stdin))
+                break;
+            trim_newline(expr);
+
+            TrieNode *vars = trie_create();
+            printf("переменные в формате 'имя значение' (пустая строка чтобы закончить):\n");
+            while (fgets(buf, sizeof(buf), stdin)) {
+                trim_newline(buf);
+                if (buf[0] == '\0')
+                    break;
+                char name[EXPR_VAR_MAX_LEN];
+                double val = 0.0;
+                if (sscanf(buf, "%63s %lf", name, &val) != 2 || trie_insert(vars, name, val) != 0)
+                    printf("некорректный ввод (нужно имя из строчных латинских букв и число)\n");
+            }
+            printf("результат: ");
+            eval_and_print(expr, vars);
+            trie_free(vars);
+        } else if (choice == 5) {
+            int k = 0;
+            printf("натуральное k: ");
+            if (!fgets(buf, sizeof(buf), stdin))
+                break;
+            if (sscanf(buf, "%d", &k) != 1) {
+                printf("нужно ввести целое число\n");
+                continue;
+            }
+            double z = 0.0, b = 0.0;
+            ExprError err = zeta_compute_even(k, &z, &b);
+            if (err)
+                printf("ошибка: %s\n", expr_error_message(err));
+            else
+                printf("B_%d = %.6f, zeta(%d) = %.10f\n", 2 * k, b, 2 * k, z);
+        } else if (choice == 6) {
+            double eps = 0.0;
+            printf("точность epsilon (например 1e-4): ");
+            if (!fgets(buf, sizeof(buf), stdin))
+                break;
+            if (sscanf(buf, "%lf", &eps) != 1) {
+                printf("нужно ввести число\n");
+                continue;
+            }
+            double z = 0.0;
+            int cnt = 0;
+            ExprError err = zeta_compute_three(eps, &z, &cnt);
+            if (err)
+                printf("ошибка: %s\n", expr_error_message(err));
+            else
+                printf("zeta(3) = %.10f (слагаемых: %d)\n", z, cnt);
+        } else {
+            printf("нет такого пункта\n");
+        }
     }
 
     return 0;
