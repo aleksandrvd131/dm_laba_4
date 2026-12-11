@@ -13,11 +13,13 @@ void trie_free(TrieNode *root) {
     free(root);
 }
 
+// добавляем или обновляем переменную в дереве
 int trie_insert(TrieNode *root, const char *name, double value) {
     if (!root || !name || !name[0]) return -1;
 
     TrieNode *cur = root;
     for (int i = 0; name[i]; i++) {
+        // по условию в имени только строчные латинские буквы
         if (name[i] < 'a' || name[i] > 'z') return -1;
         int idx = name[i] - 'a';
         if (!cur->children[idx]) {
@@ -32,6 +34,7 @@ int trie_insert(TrieNode *root, const char *name, double value) {
     return 0;
 }
 
+// ищем переменную по буквам, вернет 1 если нашли
 int trie_find(const TrieNode *root, const char *name, double *res) {
     if (!root || !name || !name[0]) return 0;
 
@@ -42,6 +45,7 @@ int trie_find(const TrieNode *root, const char *name, double *res) {
         if (!cur) return 0;
     }
 
+    // узел может быть просто частью другого имени
     if (!cur->has_value) return 0;
     if (res) *res = cur->value;
     return 1;

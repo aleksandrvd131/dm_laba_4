@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+// сравниваем double с небольшой погрешностью
 static int doubles_equal(double a, double b) { return fabs(a - b) < EXPR_EPS; }
 
 static int is_integer(double value) { return doubles_equal(value, floor(value + 0.5)); }
@@ -13,6 +14,7 @@ static int is_const_num(const ExprNode *node, double expected) {
     return node && node->type == NODE_NUM && doubles_equal(node->number, expected);
 }
 
+// отцепляем ребенка, чтобы он не удалился вместе с родителем
 static ExprNode *detach_child(ExprNode **slot) {
     ExprNode *child = *slot;
     *slot = NULL;
@@ -75,6 +77,7 @@ ExprNode *expr_copy_tree(const ExprNode *root) {
     return create_node(root->type, expr_copy_tree(root->left), expr_copy_tree(root->right));
 }
 
+// проверяем одинаковые ли деревья, для + и * порядок детей не важен
 int expr_nodes_equal(const ExprNode *a, const ExprNode *b) {
     if (!a || !b)
         return a == b;
@@ -99,6 +102,7 @@ static int tree_contains_var(const ExprNode *node, const char *var) {
     return tree_contains_var(node->left, var) || tree_contains_var(node->right, var);
 }
 
+// достаем числовой коэффициент спереди, если это (coeff * base)
 static const ExprNode *split_coeff(const ExprNode *node, double *coeff) {
     if (node->type == NODE_MUL && node->left->type == NODE_NUM) {
         *coeff = node->left->number;
@@ -108,6 +112,8 @@ static const ExprNode *split_coeff(const ExprNode *node, double *coeff) {
     return node;
 }
 
+// ищем похожее слагаемое в дереве суммы и складываем коэффициенты
+// если base == NULL, значит ищем просто число
 static ExprNode *merge_like_term(ExprNode *sum, const ExprNode *base, double coeff) {
     if (!base && sum->type == NODE_NUM) {
         double value = sum->number + coeff;
@@ -138,6 +144,7 @@ static ExprNode *merge_like_term(ExprNode *sum, const ExprNode *base, double coe
     return NULL;
 }
 
+// упрощаем дерево снизу вверх
 ExprNode *expr_simplify_tree(ExprNode *node) {
     if (!node)
         return NULL;
@@ -174,6 +181,7 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             return expr_simplify_tree(res);
         }
 
+        // сначала приводим подобные слагаемые
         double right_coeff = right->number;
         const ExprNode *right_base = (right->type == NODE_NUM) ? NULL : split_coeff(right, &right_coeff);
         ExprNode *merged = merge_like_term(left, right_base, sign * right_coeff);
@@ -183,6 +191,7 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             return merged;
         }
 
+        // если справа минус, переносим его в саму операцию (x + (-2) -> x - 2)
         if (right->type == NODE_NUM && right->number < 0.0) {
             node->type = (sign == 1) ? NODE_SUB : NODE_ADD;
             right->number = -right->number;
@@ -219,6 +228,7 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             expr_free_tree(node);
             return res;
         }
+        // число всегда держим слева, чтобы потом было проще приводить подобные
         if (right->type == NODE_NUM) {
             node->left = right;
             node->right = left;
@@ -291,6 +301,7 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
             return create_num(1.0);
         }
 
+        // сокращаем (c1 * A) / (c2 * A)
         double left_coeff, right_coeff;
         const ExprNode *left_base = split_coeff(left, &left_coeff);
         const ExprNode *right_base = split_coeff(right, &right_coeff);
@@ -367,6 +378,7 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
         return node;
     }
 
+    // табличные значения в 0, 1, e, pi
     if (node->type == NODE_SIN && left->type == NODE_NUM &&
         (doubles_equal(left->number, 0.0) || doubles_equal(fabs(left->number), CONST_PI))) {
         expr_free_tree(node);
@@ -416,7 +428,9 @@ ExprNode *expr_simplify_tree(ExprNode *node) {
     return node;
 }
 
+// считаем производную по правилам дифференцирования
 static ExprNode *diff_node(const ExprNode *node, const char *var) {
+    // если переменной нет в поддереве, это константа и производная сразу 0
     if (!node || !tree_contains_var(node, var))
         return create_num(0.0);
 
@@ -451,6 +465,7 @@ static ExprNode *diff_node(const ExprNode *node, const char *var) {
     case NODE_POW: {
         int left_dep = tree_contains_var(left, var);
         int right_dep = tree_contains_var(right, var);
+        // три случая для степени: u^c, c^v и общий u^v
         if (left_dep && !right_dep) {
             return create_node(
                 NODE_MUL,
@@ -486,6 +501,7 @@ static ExprNode *diff_node(const ExprNode *node, const char *var) {
             return create_node(NODE_DIV, diff_node(left, var),
                                create_node(NODE_MUL, expr_copy_tree(left), create_node(NODE_LN, expr_copy_tree(right), NULL)));
         }
+        // если переменная в основании, переводим через ln(u) / ln(v)
         ExprNode *ratio =
             create_node(NODE_DIV, create_node(NODE_LN, expr_copy_tree(left), NULL), create_node(NODE_LN, expr_copy_tree(right), NULL));
         ExprNode *res = diff_node(ratio, var);
@@ -502,6 +518,7 @@ ExprNode *expr_diff_tree(const ExprNode *root, const char *var) {
     return expr_simplify_tree(diff_node(root, var));
 }
 
+// парсер: спуск по приоритету (+,- -> *,/ -> ` -> унарные -> ^ -> скобки/числа/функции)
 typedef struct {
     const char *input;
     int pos;
@@ -579,8 +596,8 @@ static ExprNode *parse_primary(ExprParser *parser) {
         }
         parser->pos++;
 
-        // для log считывание второго аргумента после запятой
-        ExprNode *arg1 = parse_add(parser);
+    // читаем log с двумя аргументами через запятую
+    ExprNode *arg1 = parse_add(parser);
         ExprNode *arg2 = NULL;
         if (!parser->error && !strcmp(word, "log")) {
             skip_spaces(parser);
@@ -613,6 +630,7 @@ static ExprNode *parse_primary(ExprParser *parser) {
     return NULL;
 }
 
+// степень правоассоциативная, поэтому справа снова parse_unary
 static ExprNode *parse_pow(ExprParser *parser) {
     ExprNode *base = parse_primary(parser);
     skip_spaces(parser);
@@ -645,6 +663,7 @@ static ExprNode *parse_unary(ExprParser *parser) {
     return parse_pow(parser);
 }
 
+// дифференцирование через ` делаем сразу при разборе
 static ExprNode *parse_diff(ExprParser *parser) {
     ExprNode *left = parse_unary(parser);
     while (!parser->error) {
@@ -719,6 +738,7 @@ ExprError expr_build_tree(const char *input, ExprNode **root_out) {
     return *root_out ? EXPR_OK : EXPR_ERR_MEMORY;
 }
 
+// считаем значение дерева, подставляя переменные из trie
 ExprError expr_eval_tree(const ExprNode *root, const TrieNode *vars, double *res) {
     if (!root || !res)
         return EXPR_ERR_NULL_ARG;
@@ -793,10 +813,12 @@ ExprError expr_eval_tree(const ExprNode *root, const TrieNode *vars, double *res
 
     if (isnan(val) || isinf(val))
         return EXPR_ERR_OVERFLOW;
+    // убираем -0.0 и мусор около нуля
     *res = doubles_equal(val, 0.0) ? 0.0 : val;
     return EXPR_OK;
 }
 
+// печатаем дерево обратно в обычном виде со скобками
 void expr_print_tree(const ExprNode *root) {
     if (!root)
         return;
