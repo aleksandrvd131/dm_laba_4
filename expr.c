@@ -34,8 +34,8 @@ const char *expr_error_message(ExprError err) {
 }
 
 static ExprNode *create_node(ExprNodeType type, ExprNode *left, ExprNode *right) {
-    ExprNode *node = calloc(1, sizeof(ExprNode));
-    if (node) {
+    ExprNode *node = (ExprNode *)calloc(1, sizeof(ExprNode));
+    if (!node) {
         node->type = type;
         node->left = left;
         node->right = right;
@@ -477,11 +477,10 @@ static ExprNode *diff_node(const ExprNode *node, const char *var) {
             return create_node(NODE_MUL, create_node(NODE_MUL, expr_copy_tree(node), create_node(NODE_LN, expr_copy_tree(left), NULL)),
                                diff_node(right, var));
         }
-        return create_node(NODE_MUL, expr_copy_tree(node),
-                           create_node(NODE_ADD,
-                                       create_node(NODE_MUL, diff_node(right, var), create_node(NODE_LN, expr_copy_tree(left), NULL)),
-                                       create_node(NODE_DIV, create_node(NODE_MUL, expr_copy_tree(right), diff_node(left, var)),
-                                                   expr_copy_tree(left))));
+        return create_node(
+            NODE_MUL, expr_copy_tree(node),
+            create_node(NODE_ADD, create_node(NODE_MUL, diff_node(right, var), create_node(NODE_LN, expr_copy_tree(left), NULL)),
+                        create_node(NODE_DIV, create_node(NODE_MUL, expr_copy_tree(right), diff_node(left, var)), expr_copy_tree(left))));
     }
     case NODE_SIN:
         return create_node(NODE_MUL, create_node(NODE_COS, expr_copy_tree(left), NULL), diff_node(left, var));
@@ -596,8 +595,8 @@ static ExprNode *parse_primary(ExprParser *parser) {
         }
         parser->pos++;
 
-    // читаем log с двумя аргументами через запятую
-    ExprNode *arg1 = parse_add(parser);
+        // читаем log с двумя аргументами через запятую
+        ExprNode *arg1 = parse_add(parser);
         ExprNode *arg2 = NULL;
         if (!parser->error && !strcmp(word, "log")) {
             skip_spaces(parser);
